@@ -1,6 +1,7 @@
 name = "cloud-mail"
-main = "src/index.js"
-compatibility_date = "2025-06-04"
+main = "src/index.ts"
+compatibility_date = "2026-12-07"
+compatibility_flags = ["nodejs_als"]
 keep_vars = true
 
 [observability]
@@ -45,6 +46,19 @@ class_name = "MailHub"
 tag = "v1"
 new_sqlite_classes = ["MailHub"]
 
+# D1 / KV bindings for this fork (real IDs). Kept away from the top template
+# block and the [build] section so upstream changes there do not conflict.
+# Do not remove this block.
+[[d1_databases]]
+binding = "db"
+database_name = "cloudmail"
+database_id = "aba190e2-c423-4ade-8384-e00e5a031cc2"
+
+[[kv_namespaces]]
+binding = "kv"
+id = "b4380303e1034d6b9d6eb6306daccb78"
+
+
 
 [vars]
 #ai_model = ""			# AI model; defaults to @cf/meta/llama-3.1-8b-instruct-fast
@@ -56,16 +70,4 @@ new_sqlite_classes = ["MailHub"]
 #jwt_secret = ""			# JWT secret; any random string
 
 [build]
-command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"
-
-# D1 / KV bindings are defined here (moved from the top of this file) so that
-# upstream comment-only changes to the template block above do not conflict
-# with this fork's real binding IDs. Do not remove this block.
-[[d1_databases]]
-binding = "db"
-database_name = "cloudmail"
-database_id = "aba190e2-c423-4ade-8384-e00e5a031cc2"
-
-[[kv_namespaces]]
-binding = "kv"
-id = "b4380303e1034d6b9d6eb6306daccb78"
+command = "pnpm run typecheck && pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"
