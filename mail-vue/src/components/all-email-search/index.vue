@@ -84,21 +84,17 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import type { MailStatus } from '@/types/email'
+import {trimMailSearch} from '@/utils/mail-search'
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {useRoute} from 'vue-router'
 import {Icon} from '@iconify/vue'
 import {useI18n} from 'vue-i18n'
-import {useAllEmailStore} from '@/store/all-email.js'
-import {useUiStore} from '@/store/ui.js'
+import {useAllEmailStore} from '@/store/all-email'
 
 const {t} = useI18n()
 const emit = defineEmits(['search', 'reset'])
-const route = useRoute()
-const uiStore = useUiStore()
 const allEmailStore = useAllEmailStore()
-let alignFrame = 0
-let listObserver = null
 
 const searchOptions = computed(() => [
   {label: t('subject'), type: 'subject'},
@@ -116,11 +112,11 @@ const statusOptions = computed(() => [
   {label: t('noRecipientTitle'), value: 'noone'},
 ])
 
-const searchRef = ref(null)
-const inputRef = ref(null)
+const searchRef = ref<HTMLElement | null>(null)
+const inputRef = ref<HTMLInputElement | null>(null)
 const searchText = ref('')
 const searchType = ref('subject')
-const mailStatus = ref('all')
+const mailStatus = ref<MailStatus>('all')
 const startDate = ref('')
 const endDate = ref('')
 const visible = ref(false)
@@ -131,7 +127,7 @@ const savedSearchSummary = computed(() => {
   const params = allEmailStore.searchParams
   const parts = []
   const text = params.text?.trim()
-  const fieldKeys = {
+  const fieldKeys: Record<string, string> = {
     subject: 'searchSummarySubject',
     sender: 'searchSummarySender',
     senderAddress: 'searchSummarySenderAddress',
@@ -184,7 +180,7 @@ function focusInputOnDesktop() {
   }
 }
 
-function disableEndDate(date) {
+function disableEndDate(date: Date) {
   if (!startDate.value) return false
 
   const start = new Date(`${startDate.value}T00:00:00`)
@@ -209,7 +205,7 @@ function restoreSavedSearch() {
   endDate.value = toLocalSearchDate(params.endDate)
 }
 
-function toLocalSearchDate(dateValue) {
+function toLocalSearchDate(dateValue: string) {
   if (!dateValue) return ''
 
   const date = new Date(`${dateValue.replace(' ', 'T')}Z`)
@@ -219,18 +215,19 @@ function toLocalSearchDate(dateValue) {
   return `${year}-${month}-${day}`
 }
 
-function formatSummaryDate(dateValue) {
+function formatSummaryDate(dateValue: string) {
   return toLocalSearchDate(dateValue)
 }
 
-function handleDocumentKeydown(event) {
+function handleDocumentKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && visible.value) {
     closeSearch()
   }
 }
 
-function handleDocumentClick(event) {
+function handleDocumentClick(event: MouseEvent) {
   const target = event.target
+  if (!(target instanceof Element)) return
   const isDatePickerPopup = target?.closest?.(
     '.el-picker__popper, .el-picker-panel'
   )
@@ -248,7 +245,7 @@ function handleDocumentClick(event) {
   closeSearch()
 }
 
-function formatSearchDate(dateValue, endOfDay = false) {
+function formatSearchDate(dateValue: string, endOfDay = false) {
   if (!dateValue) return ''
 
   const [year, month, day] = dateValue.split('-').map(Number)
@@ -265,8 +262,9 @@ function formatSearchDate(dateValue, endOfDay = false) {
 }
 
 function handleSearch() {
+  searchText.value = trimMailSearch(searchText.value)
   allEmailStore.setSearchParams({
-    text: searchText.value.trim(),
+    text: searchText.value,
     type: searchType.value,
     status: mailStatus.value,
     startDate: formatSearchDate(startDate.value),
@@ -293,98 +291,18 @@ function handleReset() {
   closeSearch()
 }
 
-function subjectAnchor() {
-  return document.querySelector('.email-row.all-email .email-subject')
-    || document.querySelector('.email-row.all-email .email-text-skeleton')
-}
-
-function alignSearch() {
-  const el = searchRef.value
-  if (!el) return
-  if (window.matchMedia('(max-width: 767px)').matches) {
-    el.style.left = ''
-    el.style.marginLeft = ''
-    el.style.width = ''
-    return
-  }
-
-  const anchor = subjectAnchor()
-  const header = el.offsetParent
-  if (!anchor || !header || typeof header.getBoundingClientRect !== 'function') return
-
-  const paddingLeft = parseFloat(getComputedStyle(anchor).paddingLeft) || 0
-  const skeletonOffset = anchor.classList.contains('email-text-skeleton') && window.innerWidth >= 1367 ? 5 : 0
-  const left = Math.round(
-    anchor.getBoundingClientRect().left + paddingLeft + skeletonOffset - header.getBoundingClientRect().left
-  ) - 5
-  const preferred = window.innerWidth <= 1080 ? 400 : 450
-  const width = Math.max(220, Math.min(preferred, header.clientWidth - left - 80))
-  el.style.marginLeft = '0'
-  el.style.left = `${left}px`
-  el.style.width = `${width}px`
-}
-
-function scheduleAlign() {
-  if (alignFrame) return
-  alignFrame = requestAnimationFrame(() => {
-    alignFrame = 0
-    alignSearch()
-  })
-}
-
-watch(() => uiStore.accountShow, () => {
-  scheduleAlign()
-  setTimeout(scheduleAlign, 150)
-})
-
-watch(() => route.fullPath, () => {
-  scheduleAlign()
-  setTimeout(scheduleAlign, 50)
-})
-
 onMounted(() => {
   document.addEventListener('click', handleDocumentClick, true)
   document.addEventListener('keydown', handleDocumentKeydown, true)
-  scheduleAlign()
-  setTimeout(scheduleAlign, 50)
-  setTimeout(scheduleAlign, 300)
-  window.addEventListener('resize', scheduleAlign)
-  const main = document.querySelector('.main-container')
-  if (main && typeof ResizeObserver !== 'undefined') {
-    listObserver = new ResizeObserver(() => scheduleAlign())
-    listObserver.observe(main)
-  }
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick, true)
   document.removeEventListener('keydown', handleDocumentKeydown, true)
-  window.removeEventListener('resize', scheduleAlign)
-  listObserver?.disconnect()
-  if (alignFrame) cancelAnimationFrame(alignFrame)
 })
 </script>
 
 <style lang="scss" scoped>
-.all-email-search {
-  position: absolute;
-  left: -1;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 10;
-  width: min(450px, calc(100% - 20px));
-  height: 36px;
-  @media (max-width: 1080px) {
-    width: min(400px, calc(100% - 20px));
-  }
-}
-
-@media (min-width: 768px) {
-  .all-email-search.account-show {
-    left: 259px;
-  }
-}
-
 .search-placeholder {
   width: 100%;
   height: 36px;

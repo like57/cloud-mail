@@ -74,26 +74,23 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import type { SearchParams } from '@/types/email'
+import {trimMailSearch} from '@/utils/mail-search'
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {Icon} from '@iconify/vue'
 import {useI18n} from 'vue-i18n'
 
 const {t} = useI18n()
 const emit = defineEmits(['search', 'reset'])
-const props = defineProps({
-  store: {
-    type: Object,
-    required: true,
-  },
-  searchOptions: {
-    type: Array,
-    required: true,
-  },
-})
+type Filters = Required<SearchParams>
+const props = defineProps<{
+  store: {searchParams: Filters; setSearchParams(params: Filters): void}
+  searchOptions: {type: string; label: string}[]
+}>()
 
-const searchRef = ref(null)
-const inputRef = ref(null)
+const searchRef = ref<HTMLElement | null>(null)
+const inputRef = ref<HTMLInputElement | null>(null)
 const searchText = ref('')
 const searchType = ref('subject')
 const startDate = ref('')
@@ -106,7 +103,7 @@ const savedSearchSummary = computed(() => {
   const params = props.store.searchParams
   const parts = []
   const text = params.text?.trim()
-  const fieldKeys = {
+  const fieldKeys: Record<string, string> = {
     subject: 'searchSummarySubject',
     content: 'searchSummaryContent',
     sender: 'searchSummarySender',
@@ -166,7 +163,7 @@ function focusInputOnDesktop() {
   }
 }
 
-function disableEndDate(date) {
+function disableEndDate(date: Date) {
   if (!startDate.value) return false
 
   const start = new Date(`${startDate.value}T00:00:00`)
@@ -188,7 +185,7 @@ function restoreSavedSearch() {
   endDate.value = toLocalSearchDate(params.endDate)
 }
 
-function toLocalSearchDate(dateValue) {
+function toLocalSearchDate(dateValue: string) {
   if (!dateValue) return ''
 
   const date = new Date(`${dateValue.replace(' ', 'T')}Z`)
@@ -198,18 +195,19 @@ function toLocalSearchDate(dateValue) {
   return `${year}-${month}-${day}`
 }
 
-function formatSummaryDate(dateValue) {
+function formatSummaryDate(dateValue: string) {
   return toLocalSearchDate(dateValue)
 }
 
-function handleDocumentKeydown(event) {
+function handleDocumentKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && visible.value) {
     closeSearch()
   }
 }
 
-function handleDocumentClick(event) {
+function handleDocumentClick(event: MouseEvent) {
   const target = event.target
+  if (!(target instanceof Element)) return
   const isDatePickerPopup = target?.closest?.(
     '.el-picker__popper, .el-picker-panel'
   )
@@ -227,7 +225,7 @@ function handleDocumentClick(event) {
   closeSearch()
 }
 
-function formatSearchDate(dateValue, endOfDay = false) {
+function formatSearchDate(dateValue: string, endOfDay = false) {
   if (!dateValue) return ''
 
   const [year, month, day] = dateValue.split('-').map(Number)
@@ -244,13 +242,14 @@ function formatSearchDate(dateValue, endOfDay = false) {
 }
 
 function handleSearch() {
+  searchText.value = trimMailSearch(searchText.value)
   props.store.setSearchParams({
-    text: searchText.value.trim(),
+    text: searchText.value,
     type: searchType.value,
     startDate: formatSearchDate(startDate.value),
     endDate: formatSearchDate(endDate.value, true),
   })
-  emit('search', searchText.value.trim(), searchType.value)
+  emit('search', searchText.value, searchType.value)
   closeSearch()
 }
 
@@ -281,25 +280,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="scss" scoped>
-.email-search {
-  position: absolute;
-  left: -1;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 10;
-  width: min(450px, calc(100% - 20px));
-  height: 36px;
-  @media (max-width: 1080px) {
-    width: min(400px, calc(100% - 20px));
-  }
-}
-
-@media (min-width: 768px) {
-  .email-search.account-show {
-    left: 259px;
-  }
-}
-
 .search-placeholder {
   width: 100%;
   height: 36px;

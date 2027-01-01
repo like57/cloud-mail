@@ -1,5 +1,6 @@
 <template>
   <emailScroll ref="scroll"
+               :search-params="search.searchParams"
                :allow-star="false"
                :getEmailList="getEmailList"
                :emailDelete="emailDelete"
@@ -14,39 +15,43 @@
                :type="'draft'"
   >
     <template #name="props">
-      <span class="send-email">{{ props.email.receiveEmail?.join(',') || '(' + $t('noRecipient') + ')' }}</span>
+      <span v-if="props.email.receiveEmail?.length || (search.searchParams.text && ['sender', 'senderAddress'].includes(search.searchParams.type))"
+            class="send-email" v-html="props.email.nameHtml"></span>
+      <span v-else class="send-email">({{ $t('noRecipient') }})</span>
     </template>
     <template #subject="props">
-      {{ props.email.subject || '(' + $t('noSubject') + ')' }}
+      <span v-if="props.email.subject" v-html="props.email.subjectHtml"></span>
+      <span v-else>({{ $t('noSubject') }})</span>
     </template>
   </emailScroll>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import type { Draft } from '@/types/email'
+import type {MailScroll} from '@/store/email'
 import emailScroll from "@/components/email-scroll/index.vue"
-import {emailDelete} from "@/request/email.js";
-import {starAdd, starCancel} from "@/request/star.js";
+import {emailDelete} from "@/request/email";
+import {starAdd, starCancel} from "@/request/star";
 import {defineOptions, ref, watch, toRaw} from "vue";
-import {useUiStore} from "@/store/ui.js";
-import {userDraftStore} from "@/store/draft.js";
-import db from "@/db/db.js"
+import {useUiStore} from "@/store/ui";
+import {useEmailStore} from '@/store/email'
+import {userDraftStore} from "@/store/draft";
+import db from "@/db/db"
 
 defineOptions({
   name: 'draft'
 })
 
 const draftStore = userDraftStore();
+const search = useEmailStore().mailboxSearch('draft')
 const uiStore = useUiStore();
-const scroll = ref({})
+const scroll = ref<MailScroll | null>(null)
 
 watch(() => draftStore.setDraft, async () => {
 
-  const draft = toRaw(draftStore.setDraft)
-  const draftId = draft.draftId
-  const attachments = toRaw(draftStore.setDraft.attachments)
-
-  delete draft.draftId
-  delete draft.attachments
+  if (!draftStore.setDraft || !db.value) return
+  const {draftId, attachments, ...draft} = toRaw(draftStore.setDraft)
+  if (!draftId) return
 
   if (!draft.content && !draft.subject && !(draft.receiveEmail.length > 0)) {
     await db.value.draft.delete(draftId);
@@ -62,30 +67,51 @@ watch(() => draftStore.setDraft, async () => {
   deep: true
 })
 
-watch(() => draftStore.refreshList, async () => {
-  const {list} = await getEmailList();
-    scroll.value.emailList.length = 0
-    scroll.value.handleList(list);
-    scroll.value.emailList.push(...list)
+watch([() => draftStore.refreshList, () => search.searchParams], () => {
+  scroll.value?.refreshList()
 })
 
-function getEmailList() {
-  return new Promise((resolve, reject) => {
-    db.value.draft.orderBy('createTime').reverse().toArray().then(list => {
-      resolve({list})
+async function getEmailList() {
+  const {type, text, startDate, endDate} = search.searchParams
+  const keyword = text.trim().toLowerCase()
+  // 草稿和搜索日期均为 UTC，直接按 createTime 索引限定范围。
+  if (!db.value) return {list: [], total: 0}
+  const drafts = db.value.draft
+  let query
+  if (startDate && endDate) query = drafts.where('createTime').between(startDate, endDate, true, true)
+  else if (startDate) query = drafts.where('createTime').aboveOrEqual(startDate)
+  else if (endDate) query = drafts.where('createTime').belowOrEqual(endDate)
+  else query = drafts.orderBy('createTime')
+
+  if (keyword) {
+    const matches = (value: unknown) => String(value ?? '').toLowerCase().includes(keyword)
+    query = query.filter(draft => {
+      switch (type) {
+        case 'sender': return matches(draft.name)
+        case 'senderAddress': return matches(draft.sendEmail)
+        case 'recipientAddress': return draft.receiveEmail?.some(matches) ?? false
+        case 'content': {
+          if (draft.text || !draft.content) return matches(draft.text)
+          const template = document.createElement('template')
+          template.innerHTML = draft.content
+          return matches(template.content.textContent)
+        }
+        default: return matches(draft.subject)
+      }
     })
-  })
+  }
+  const list = await query.reverse().toArray()
+  return {list, total: list.length}
 }
 
-async function deleteDraft(draftIds) {
-  await db.value.draft.bulkDelete(draftIds);
+async function deleteDraft(draftIds: number[]) {
+  await db.value?.draft.bulkDelete(draftIds);
   draftStore.refreshList++
 }
 
-async function jumpContent(email) {
-  const att = await db.value.att.get(email.draftId)
-  email.attachments = att.attachments
-  uiStore.writerRef.openDraft(email);
+async function jumpContent(email: Draft) {
+  const att = await db.value?.att.get(email.draftId)
+  uiStore.writerRef?.openDraft({...email, attachments: att?.attachments ?? []})
 }
 
 </script>

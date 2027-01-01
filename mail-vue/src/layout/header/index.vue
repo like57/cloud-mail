@@ -1,10 +1,10 @@
 <template>
-  <div class="header">
+  <div class="header" :class="{ 'account-show': accountPanelShow, 'folder-header': currentFolder }">
     <div class="header-btn">
       <hanburger @click="changeAside"></hanburger>
-      <span class="breadcrumb-item">{{ $t(route.meta.title) }}</span>
+      <span class="breadcrumb-item">{{ currentFolder?.name || $t(String(route.meta.title)) }}</span>
     </div>
-    <div v-perm="'email:send'" class="writer-box">
+    <div class="writer-box">
       <el-button
         class="writer"
         size="default"
@@ -20,21 +20,26 @@
       v-if="showInboxSearch"
       :store="emailStore"
       :search-options="inboxSearchOptions"
-      :class="{ 'account-show': accountPanelShow }"
       @search="returnToList('email')"
       @reset="returnToList('email')"
     />
     <email-search
       v-else-if="showSentSearch"
       :store="sendStore"
-      :search-options="sentSearchOptions"
-      :class="{ 'account-show': accountPanelShow }"
+      :search-options="mixedSearchOptions"
       @search="returnToList('send')"
       @reset="returnToList('send')"
     />
+    <email-search
+      v-else-if="mailboxSearch"
+      :key="mailboxSearch.key"
+      :store="mailboxSearch.store"
+      :search-options="mixedSearchOptions"
+      @search="returnToList(mailboxSearch.route)"
+      @reset="returnToList(mailboxSearch.route)"
+    />
     <all-email-search
       v-else-if="showAllMailSearch"
-      :class="{ 'account-show': accountPanelShow }"
       @search="returnToList('all-email')"
       @reset="returnToList('all-email')"
     />
@@ -48,23 +53,23 @@
       >
         <div class="avatar">
           <div class="avatar-text">
-            <div>{{ formatName(userStore.user.email) }}</div>
+            <div>{{ formatName(userStore.user?.email) }}</div>
           </div>
           <Icon class="setting-icon" icon="mingcute:down-small-fill" width="24" height="24"/>
         </div>
         <template #dropdown>
           <div class="user-details">
             <div class="details-avatar">
-              {{ formatName(userStore.user.email) }}
+              {{ formatName(userStore.user?.email) }}
             </div>
             <div class="user-name">
-              {{ userStore.user.name }}
+              {{ userStore.user?.name }}
             </div>
-            <div class="detail-email" @click="copyEmail(userStore.user.email)">
-              {{ userStore.user.email }}
+            <div class="detail-email" @click="copyEmail(userStore.user?.email)">
+              {{ userStore.user?.email }}
             </div>
             <div class="detail-user-type">
-              <el-tag>{{ userStore.user.role.name }}</el-tag>
+              <el-tag>{{ userStore.user?.role?.name }}</el-tag>
             </div>
             <div class="action-info">
               <div>
@@ -74,11 +79,10 @@
               <div>
                 <div>
                   <span v-if="sendCount" style="margin-right: 5px">{{ sendCount }}</span>
-                  <el-tag v-if="!hasPerm('email:send')">{{ sendType }}</el-tag>
-                  <el-tag v-else>{{ sendType }}</el-tag>
+                  <el-tag>{{ sendType }}</el-tag>
                 </div>
                 <div>
-                  <el-tag v-if="settingStore.settings.manyEmail || settingStore.settings.addEmail">
+                  <el-tag v-if="settingStore.settings.manyEmail === settingConst.manyEmail.CLOSE || settingStore.settings.addEmail === settingConst.addEmail.CLOSE">
                     {{ $t('disabled') }}
                   </el-tag>
                   <span v-else-if="accountCount && hasPerm('account:add')"
@@ -98,23 +102,26 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import { roleConst, settingConst } from '@entity-const'
+import type { DropdownInstance } from 'element-plus'
 import router from "@/router";
 import hanburger from '@/components/hamburger/index.vue'
-import {logout} from "@/request/login.js";
+import {logout} from "@/request/login";
 import {Icon} from "@iconify/vue";
-import {useUiStore} from "@/store/ui.js";
-import {useUserStore} from "@/store/user.js";
-import {useRoute} from "vue-router";
+import {useUiStore} from "@/store/ui";
+import {useUserStore} from "@/store/user";
+import {useRoute, type RouteLocationRaw} from "vue-router";
 import {computed, onBeforeUnmount, onMounted, ref} from "vue";
-import {useSettingStore} from "@/store/setting.js";
-import {hasPerm} from "@/perm/perm.js"
+import {useSettingStore} from "@/store/setting";
+import {hasPerm} from "@/perm/perm"
 import {useI18n} from "vue-i18n";
-import {setExtend} from "@/utils/day.js"
+import {setExtend} from "@/utils/day"
 import emailSearch from '@/components/email-search/index.vue'
 import allEmailSearch from '@/components/all-email-search/index.vue'
-import {useEmailStore} from '@/store/email.js'
-import {useSendStore} from '@/store/send.js'
+import {useEmailStore} from '@/store/email'
+import {folderRoute, useCurrentFolder} from '@/composables/useCurrentFolder'
+import {useSendStore} from '@/store/send'
 
 const {t} = useI18n();
 const route = useRoute();
@@ -123,8 +130,9 @@ const userStore = useUserStore();
 const uiStore = useUiStore();
 const emailStore = useEmailStore()
 const sendStore = useSendStore()
+const currentFolder = useCurrentFolder()
 const logoutLoading = ref(false)
-const userDropdownRef = ref(null)
+const userDropdownRef = ref<DropdownInstance | null>(null)
 const userCardVisible = ref(false)
 const outsidePointerEvents = ['mousedown', 'pointerup', 'mouseup', 'click', 'pointercancel']
 let blockOutsideClick = false
@@ -134,12 +142,29 @@ const inboxSearchOptions = computed(() => [
   {label: t('sender'), type: 'sender'},
   {label: t('searchSenderAddress'), type: 'senderAddress'},
 ])
-const sentSearchOptions = computed(() => [
-  {label: t('subject'), type: 'subject'},
-  {label: t('searchSummaryContent'), type: 'content'},
+const mixedSearchOptions = computed(() => [
+  ...inboxSearchOptions.value,
   {label: t('searchRecipientAddress'), type: 'recipientAddress'},
 ])
-const accountPanelShow = computed(() => uiStore.accountShow && hasPerm('account:query'))
+const mailboxSearch = computed(() => {
+  let key, target
+  if (route.name === 'draft') {
+    key = 'draft'
+  } else if (route.name === 'star' || isMailboxDetail('starred')) {
+    key = 'star'
+  } else if (route.name === 'trash' || isMailboxDetail('trash')) {
+    key = 'trash'
+  } else {
+    const folder = isMailboxDetail('folder')
+      ? emailStore.folders.find(item => item.folderId === emailStore.contentData.email?.folderId)
+      : currentFolder.value
+    if (!folder) return null
+    key = 'folder:' + folder.folderId
+    target = folderRoute(folder.name)
+  }
+  return {key, route: target ?? {name: key}, store: emailStore.mailboxSearch(key)}
+})
+const accountPanelShow = computed(() => uiStore.accountShow && settingStore.settings.manyEmail === settingConst.manyEmail.OPEN && hasPerm('account:query'))
 const showInboxSearch = computed(() =>
   route.meta.name === 'email' || isMailboxDetail('inbox')
 )
@@ -150,46 +175,42 @@ const showAllMailSearch = computed(() =>
   route.meta.name === 'all-email' || isMailboxDetail('all-mail')
 )
 
-function isMailboxDetail(mailbox) {
+function isMailboxDetail(mailbox: string) {
   return route.meta.name === 'content' && route.params.mailbox === mailbox
 }
 
-function returnToList(listName) {
+function returnToList(target: RouteLocationRaw) {
   if (route.meta.name !== 'content') return
-  router.push({name: listName})
+  router.push(typeof target === 'string' ? {name: target} : target)
 }
 
 const accountCount = computed(() => {
-  return userStore.user.role.accountCount
+  return userStore.user?.role?.accountCount
 })
 
 const sendType = computed(() => {
 
-  if (settingStore.settings.send === 1) {
-    return t('disabled')
-  }
-
-  if (!hasPerm('email:send')) {
+  if (!userStore.canSendEmail) {
     return t('unauthorized')
   }
 
-  if (userStore.user.role.sendType === 'ban') {
-    return t('sendBanned')
+  if (settingStore.settings.send === settingConst.send.CLOSE) {
+    return t('disabled')
   }
 
-  if (userStore.user.role.sendType === 'internal') {
+  if (userStore.user?.role?.sendType === roleConst.sendType.INTERNAL) {
     return t('sendInternal')
   }
 
-  if (!userStore.user.role.sendCount) {
+  if (!userStore.user?.role?.sendCount) {
     return t('unlimited')
   }
 
-  if (userStore.user.role.sendType === 'day') {
+  if (userStore.user?.role?.sendType === roleConst.sendType.DAY) {
     return t('daily')
   }
 
-  if (userStore.user.role.sendType === 'count') {
+  if (userStore.user?.role?.sendType === roleConst.sendType.COUNT) {
     return t('total')
   }
 })
@@ -197,30 +218,26 @@ const sendType = computed(() => {
 const sendCount = computed(() => {
 
 
-  if (!hasPerm('email:send')) {
+  if (!userStore.canSendEmail) {
     return null
   }
 
-  if (userStore.user.role.sendType === 'ban') {
+  if (userStore.user?.role?.sendType === roleConst.sendType.INTERNAL) {
     return null
   }
 
-  if (userStore.user.role.sendType === 'internal') {
+  if (!userStore.user?.role?.sendCount) {
     return null
   }
 
-  if (!userStore.user.role.sendCount) {
+  if (settingStore.settings.send === settingConst.send.CLOSE) {
     return null
   }
 
-  if (settingStore.settings.send === 1) {
-    return null
-  }
-
-  return userStore.user.sendCount + '/' + userStore.user.role.sendCount
+  return userStore.user?.sendCount + '/' + userStore.user?.role?.sendCount
 })
 
-async function copyEmail(email) {
+async function copyEmail(email = '') {
   try {
     await navigator.clipboard.writeText(email);
     ElMessage({
@@ -238,13 +255,13 @@ async function copyEmail(email) {
   }
 }
 
-function changeLang(lang) {
+function changeLang(lang: 'zh' | 'en') {
   setExtend(lang === 'en' ? 'en' : 'zh-cn')
   settingStore.lang = lang
 }
 
 function openSend() {
-  uiStore.writerRef.open()
+  uiStore.writerRef?.open()
 }
 
 function changeAside() {
@@ -261,18 +278,18 @@ function clickLogout() {
   })
 }
 
-function formatName(email) {
+function formatName(email = '') {
   return email[0]?.toUpperCase() || ''
 }
 
-function isInsideUserCard(target) {
-  const element = target instanceof Element ? target : target?.parentElement
+function isInsideUserCard(target: EventTarget | null) {
+  const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
   if (!(element instanceof Element)) return false
   if (userDropdownRef.value?.$el?.contains(element)) return true
   return !!element.closest('.detail-dropdown')
 }
 
-function handleUserCardPointerDown(event) {
+function handleUserCardPointerDown(event: PointerEvent) {
   blockOutsideClick = userCardVisible.value && !isInsideUserCard(event.target)
   if (!blockOutsideClick) return
 
@@ -281,7 +298,7 @@ function handleUserCardPointerDown(event) {
   userDropdownRef.value?.handleClose()
 }
 
-function handleUserCardPointerEvent(event) {
+function handleUserCardPointerEvent(event: Event) {
   if (!blockOutsideClick) return
   event.preventDefault()
   event.stopPropagation()
@@ -417,6 +434,44 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
+@media (min-width: 768px) {
+  .header {
+    --panel-offset: 0px;
+    --subject-offset: var(--mail-checkbox-width);
+    --search-left: max(160px, calc(var(--panel-offset) + var(--subject-offset)));
+  }
+
+  .header.account-show {
+    --panel-offset: var(--account-panel-width);
+  }
+
+  .email-search,
+  .all-email-search {
+    position: absolute;
+    left: var(--search-left);
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+    height: 36px;
+    width: 450px;
+    max-width: calc(100% - var(--search-left) - 80px);
+
+    @media (max-width: 1080px) {
+      width: 400px;
+    }
+  }
+
+  .folder-header {
+    grid-template-columns: calc(var(--search-left) - 12px) 1fr;
+  }
+}
+
+@media (min-width: 1367px) {
+  .header {
+    --subject-offset: calc(var(--mail-checkbox-width) + var(--mail-star-width) + var(--mail-sender-width) + var(--mail-subject-padding) - 3px);
+  }
+}
+
 @media (max-width: 767px) {
   .header {
     display: flex;
@@ -470,6 +525,7 @@ onBeforeUnmount(() => {
 }
 
 .breadcrumb-item {
+  min-width: 0;
   font-weight: bold;
   font-size: 14px;
   color: var(--el-text-color-primary);
